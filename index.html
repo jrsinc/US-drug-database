@@ -508,7 +508,14 @@ $("quoteForm").addEventListener("submit", async e => {
     quote.clear(); renderQuote(); $("quoteForm").reset(); applyClient();
     formMsg("Thank you. Your request has been sent and we will reply by email.", "ok");
   } catch (err) {
-    formMsg(`We could not send your request. Please email it to ${CONFIG.quoteEmail}.`, "error");
+    const why = String(err && err.message || "");
+    if (/activat/i.test(why)) {
+      formMsg(`Almost there. Request delivery has not been activated yet: open the confirmation email sent to ${CONFIG.quoteEmail}, click the activation link, then send again.`, "error");
+    } else if (/web server|html file/i.test(why) || window.location.protocol === "file:") {
+      formMsg("Requests can only be sent from the published website, not from a file opened on your computer.", "error");
+    } else {
+      formMsg(`We could not send your request. Please email it to ${CONFIG.quoteEmail}.${why ? " (Details: " + why + ")" : ""}`, "error");
+    }
   } finally { $("send").disabled = false; }
 });
 
