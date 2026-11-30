@@ -133,12 +133,13 @@
 <section id="sheet" hidden>
   <div class="wrap">
     <h1>Quotation sheet</h1>
-    <p class="lead">Fill in Price, Lot &amp; Exp, Lead time and Remarks for each item. Then choose Copy quotation, reply to the request email and paste.</p>
+    <p class="lead">Fill in Price, Lot &amp; Exp, Lead time and Remarks for each item. Then choose Copy quotation and paste it into your email to the customer.</p>
     <div id="sheetBody"></div>
     <div class="sheet-actions">
       <button class="btn-green" type="button" id="copyBtn">Copy quotation</button>
-      <a class="linkbtn" id="replyLink" href="#">Start a new email to the requester</a>
-      <span class="tag">Requester: <span id="replyTo"></span></span>
+      <a class="linkbtn" id="replyLink" href="#">Start a new email to the customer</a>
+      <span class="tag" id="replyInfo">Customer: <span id="replyTo"></span></span>
+      <button class="btn-ghost" type="button" id="backBtn" hidden>Back to product search</button>
     </div>
     <p id="copyMsg" role="status" aria-live="polite"></p>
     <div id="copyBox" hidden></div>
@@ -179,9 +180,10 @@
         <label>Phone (optional) <input id="f-phone" type="tel" autocomplete="tel"></label>
         <label>Delivery country <input id="f-country" required autocomplete="country-name"></label>
         <label>Notes (optional) <textarea id="f-notes" placeholder="Required delivery date, documents needed, temperature conditions"></textarea></label>
-        <label class="check"><input type="checkbox" id="f-agree" required>
+        <label class="check" id="agreeRow"><input type="checkbox" id="f-agree" required>
           <span>I have read the confidentiality and portal use statements on this page and agree to them.</span></label>
         <button class="btn-green" type="submit" id="send">Send quote request</button>
+        <button class="btn-primary" type="button" id="selfBtn" hidden>Create quotation</button>
         <p id="formMsg" role="status" aria-live="polite"></p>
       </form>
     </aside>
@@ -208,6 +210,7 @@
 <footer>
   <div class="wrap">
     <p>Product information on this portal is provided for reference and is updated regularly. A product appearing in the search results does not confirm its regulatory approval status or that it is in stock. Availability, pricing and delivery terms are confirmed in our written quotation.</p>
+    <p style="margin-top:8px"><a id="staffLink" href="#staff" style="color:inherit">Staff: create a quotation</a></p>
   </div>
 </footer>
 
@@ -427,25 +430,25 @@ function unpack(str) {
 
 /* ---------- Quotation table (used on the sheet and in the copied email) ---------- */
 const FILL_COLS = ["Price", "Lot & Exp", "Lead time", "Remarks"];
-function buildQuoteHtml(c, items, date, cell) {
+function buildQuoteHtml(c, items, date, cell, self) {
   const td = 'style="border:1px solid #9fb3c8;padding:6px 8px;font-size:13px;vertical-align:top"';
   const th = 'style="border:1px solid #9fb3c8;padding:6px 8px;font-size:13px;text-align:left;background:#1865b0;color:#ffffff"';
   const thFill = 'style="border:1px solid #9fb3c8;padding:6px 8px;font-size:13px;text-align:left;background:#0db26b;color:#ffffff"';
   const tdFill = 'style="border:1px solid #9fb3c8;padding:6px 8px;font-size:13px;background:#f1fbf6;min-width:90px;vertical-align:top"';
-  const row = (k, v) => `<tr><td ${td}><b>${k}</b></td><td ${td}>${esc(v || "-")}</td></tr>`;
+  const row = (k, v) => (self && !v) ? "" : `<tr><td ${td}><b>${k}</b></td><td ${td}>${esc(v || "-")}</td></tr>`;
   return `
 <div style="font-family:Segoe UI,Arial,sans-serif;color:#17212b">
   <p style="font-size:14px">Dear ${esc(c.name)},</p>
-  <p style="font-size:14px">Thank you for your request. Please find our quotation below.</p>
+  <p style="font-size:14px">${self ? "Please find our quotation below." : "Thank you for your request. Please find our quotation below."}</p>
   <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 16px">
-    ${row("Client ID", c.clientId || "Guest")}
+    ${row("Client ID", c.clientId || (self ? "" : "Guest"))}
     ${row("Name", c.name)}
     ${row("Company", c.company)}
     ${row("Email", c.email)}
     ${row("Phone", c.phone)}
     ${row("Delivery country", c.country)}
     ${row("Notes", c.notes)}
-    ${row("Request date", date)}
+    ${row(self ? "Quotation date" : "Request date", date)}
   </table>
   <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%">
     <tr>
@@ -471,6 +474,7 @@ function formMsg(msg, cls) { $("formMsg").textContent = msg; $("formMsg").classN
 
 $("quoteForm").addEventListener("submit", async e => {
   e.preventDefault();
+  if (staffMode) { $("selfBtn").click(); return; }   // staff mode never emails a request
   const v = id => $(id).value.trim();
   if (quote.size === 0) return formMsg("Add at least one product before sending.", "error");
   if (!v("f-name") || !v("f-company") || !v("f-country")) return formMsg("Please fill in your name, company and delivery country.", "error");
@@ -519,51 +523,110 @@ $("quoteForm").addEventListener("submit", async e => {
   } finally { $("send").disabled = false; }
 });
 
-/* ---------- Quotation sheet (opened by JRS staff from the request email) ---------- */
-function openSheet() {
-  if (!window.location.hash.startsWith("#q=")) return false;
-  let req;
-  try { req = unpack(window.location.hash.slice(3)); } catch (e) { return false; }
-  if (!req || !req.c || !Array.isArray(req.i)) return false;
+/* ---------- Quotation sheet ----------
+   Opened two ways: from the "Open quotation sheet" link in a request email,
+   or by JRS staff creating a quotation themselves in staff mode (#staff). */
+const staffMode = window.location.hash === "#staff";
+let sheetReq = null;
 
+function showSheet(req, canGoBack) {
+  sheetReq = req;
   $("portal").hidden = true;
   $("notices").hidden = true;
   $("loginBtn").hidden = true;
   $("sheet").hidden = false;
+  $("backBtn").hidden = !canGoBack;
+  $("copyMsg").textContent = "";
 
   const inputStyle = 'style="width:100%;min-width:90px;box-sizing:border-box;padding:5px 6px;border:1px solid #9fb3c8;border-radius:4px;font:inherit;font-size:13px"';
   $("sheetBody").innerHTML = buildQuoteHtml(req.c, req.i, req.d, (n, k) =>
-    `<input ${inputStyle} id="fill-${n}-${k}" aria-label="${esc(FILL_COLS[k])} for item ${n + 1}">`);
+    `<input ${inputStyle} id="fill-${n}-${k}" aria-label="${esc(FILL_COLS[k])} for item ${n + 1}">`, req.self);
 
-  const subject = `Quotation: ${req.c.company} (${req.i.length} product${req.i.length > 1 ? "s" : ""})`;
-  $("replyLink").href = `mailto:${encodeURIComponent(req.c.email)}?subject=${encodeURIComponent(subject)}`;
-  $("replyTo").textContent = req.c.email;
-
-  $("copyBtn").addEventListener("click", async () => {
-    const html = buildQuoteHtml(req.c, req.i, req.d, (n, k) => esc($(`fill-${n}-${k}`).value.trim()) || "&nbsp;");
-    let ok = false;
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")], { type: "text/plain" })
-      })]);
-      ok = true;
-    } catch (e) {
-      // Older browsers: copy by selecting a rendered copy of the table.
-      const box = $("copyBox");
-      box.innerHTML = html; box.hidden = false;
-      const range = document.createRange(); range.selectNodeContents(box);
-      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-      try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
-      sel.removeAllRanges(); box.hidden = true; box.innerHTML = "";
-    }
-    $("copyMsg").textContent = ok
-      ? "Copied. Reply to the request email and paste (Ctrl+V)."
-      : "Copy did not work in this browser. Select the table with your mouse and copy it.";
-  });
-  return true;
+  const hasEmail = !!req.c.email;
+  $("replyLink").hidden = !hasEmail;
+  $("replyInfo").hidden = !hasEmail;
+  if (hasEmail) {
+    const subject = `Quotation: ${req.c.company} (${req.i.length} product${req.i.length > 1 ? "s" : ""})`;
+    $("replyLink").href = `mailto:${encodeURIComponent(req.c.email)}?subject=${encodeURIComponent(subject)}`;
+    $("replyTo").textContent = req.c.email;
+  }
+  window.scrollTo(0, 0);
 }
-openSheet();
+
+$("copyBtn").addEventListener("click", async () => {
+  if (!sheetReq) return;
+  const req = sheetReq;
+  const html = buildQuoteHtml(req.c, req.i, req.d, (n, k) => esc($(`fill-${n}-${k}`).value.trim()) || "&nbsp;", req.self);
+  let ok = false;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([html], { type: "text/html" }),
+      "text/plain": new Blob([html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")], { type: "text/plain" })
+    })]);
+    ok = true;
+  } catch (e) {
+    // Older browsers: copy by selecting a rendered copy of the table.
+    const box = $("copyBox");
+    box.innerHTML = html; box.hidden = false;
+    const range = document.createRange(); range.selectNodeContents(box);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    sel.removeAllRanges(); box.hidden = true; box.innerHTML = "";
+  }
+  $("copyMsg").textContent = ok
+    ? "Copied. Paste it into your email (Ctrl+V)."
+    : "Copy did not work in this browser. Select the table with your mouse and copy it.";
+});
+
+$("backBtn").addEventListener("click", () => {
+  $("sheet").hidden = true;
+  $("portal").hidden = false;
+  $("notices").hidden = false;
+});
+
+/* Sheet opened from the link in a request email */
+(function openSheetFromLink() {
+  if (!window.location.hash.startsWith("#q=")) return;
+  let req;
+  try { req = unpack(window.location.hash.slice(3)); } catch (e) { return; }
+  if (req && req.c && Array.isArray(req.i)) showSheet(req, false);
+})();
+
+/* Staff mode: build a quotation without a customer request */
+if (staffMode) {
+  const label = (id, text) => { $(id).parentElement.firstChild.textContent = text + " "; };
+  $("h-search").textContent = "Create a quotation";
+  document.querySelector("#portal p.lead").textContent = "Staff mode. Search for products, add the pack sizes to quote, enter the customer's details, then choose Create quotation. Nothing is emailed from this page.";
+  $("h-quote").firstChild.textContent = "Quotation items (";
+  $("empty").textContent = "No products added yet. Search and choose \"Add to quote\".";
+  label("f-name", "Customer name");
+  label("f-company", "Customer company");
+  label("f-email", "Customer email (optional)");
+  label("f-country", "Delivery country (optional)");
+  $("send").hidden = true;
+  $("agreeRow").hidden = true;
+  $("loginBtn").hidden = true;
+  $("selfBtn").hidden = false;
+  $("staffLink").textContent = "Leave staff mode";
+  $("staffLink").href = "#";
+
+  $("selfBtn").addEventListener("click", () => {
+    const v = id => $(id).value.trim();
+    if (quote.size === 0) return formMsg("Add at least one product first.", "error");
+    if (!v("f-name") || !v("f-company")) return formMsg("Enter the customer's name and company.", "error");
+    if (v("f-email") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v("f-email"))) return formMsg("The customer email address is not valid.", "error");
+    formMsg("");
+    showSheet({
+      c: { clientId: v("f-client"), name: v("f-name"), company: v("f-company"), email: v("f-email"), phone: v("f-phone"), country: v("f-country"), notes: v("f-notes") },
+      i: [...quote.values()],
+      d: new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }),
+      self: true
+    }, true);
+  });
+}
+
+// Switching between customer view, staff mode and a quotation link reloads the page.
+window.addEventListener("hashchange", () => window.location.reload());
 
 /* ---------- Search triggers ---------- */
 $("go").addEventListener("click", () => runSearch(false));
